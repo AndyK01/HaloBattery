@@ -6,7 +6,6 @@ name: Build and release
 on:
   push:
     tags: ["v*", "!v1.18.0"]
-    branches: ["build/logitech-isolation-653-windows-exe"]
   workflow_dispatch:
     inputs:
       signpath_test:
@@ -29,7 +28,7 @@ permissions:
 
 jobs:
   build:
-    if: (github.event_name == 'workflow_dispatch' && !inputs.signpath_test && !inputs.signpath_release) || (github.event_name == 'push' && github.ref == 'refs/heads/build/logitech-isolation-653-windows-exe')
+    if: github.event_name == 'workflow_dispatch' && !inputs.signpath_test && !inputs.signpath_release
     runs-on: windows-latest
     permissions:
       contents: read

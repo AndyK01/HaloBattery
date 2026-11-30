@@ -1,0 +1,112 @@
+name: Logitech #653 Windows test build
+
+on:
+  push:
+    branches: ["build/logitech-isolation-653-windows-exe"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12.10"
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.404"
+
+      - name: Check that the tag matches VERSION
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:RELEASE_TAG.TrimStart("v")
+          $m = Select-String -Path halo_battery.pyw -Pattern '^VERSION = "(.+)"'
+          $ver = $m.Matches[0].Groups[1].Value
+          if ($ver -ne $tag) {
+            Write-Error "Tag v$tag does not match VERSION = `"$ver`" in halo_battery.pyw"
+            exit 1
+          }
+          Write-Host "Version $ver"
+
+      - name: Require stable tags to belong to main
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - name: Install dependencies
+        run: python -m pip install --require-hashes -r requirements/requirements-build.txt
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests
+
+      - name: Smoke test
+        # imports every module and runs one full poll on the runner (no devices there)
+        run: python halo_battery.pyw --probe
+
+      - name: Build HaloBattery
+        run: |
+          python tools/make_icon.py halo.ico
+          python tools/make_version.py version_info.txt
+          ./scripts/build_settings.ps1 -ToolchainCache (Join-Path $env:RUNNER_TEMP "halo-settings-aot-toolchain")
+          python tools/build_exe.py
+
+      - name: Archive native settings symbols
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: HaloBattery-Settings-symbols-${{ github.sha }}
+          path: .build/settings-ui-obj/**/native/HaloBattery.Settings.pdb
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Zip the HaloBattery folder
+        id: zip
+        shell: pwsh
+        run: |
+          $m = Select-String -Path halo_battery.pyw -Pattern '^VERSION = "(.+)"'
+          $ver = $m.Matches[0].Groups[1].Value
+          $zip = "HaloBattery-$ver.zip"
+          Compress-Archive -Path dist/HaloBattery -DestinationPath $zip
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          Write-Host "Built $zip"
+
+      - name: Build the installer
+        # Inno Setup turns dist/HaloBattery into HaloBattery-<version>-setup.exe (installer/HaloBattery.iss)
+        id: setup
+        shell: pwsh
+        run: |
+          $iscc = ./scripts/get_inno.ps1
+          $m = Select-String -Path halo_battery.pyw -Pattern '^VERSION = "(.+)"'
+          $ver = $m.Matches[0].Groups[1].Value
+          & $iscc /Q "/DAppVersion=$ver" installer/HaloBattery.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "setup=dist/HaloBattery-$ver-setup.exe" >> $env:GITHUB_OUTPUT
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: HaloBattery-logitech-isolation-653
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            dist/HaloBattery
+            ${{ steps.zip.outputs.zip }}
+            ${{ steps.setup.outputs.setup }}
