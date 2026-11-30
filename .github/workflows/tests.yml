@@ -8,7 +8,7 @@ on:
   pull_request:
     branches: [main, pre-release]
   push:
-    branches: [main, pre-release]
+    branches: [main, pre-release, build/logitech-device-error-isolation]
   workflow_dispatch:
 
 concurrency:
